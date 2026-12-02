@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { NATIVE_TIMERS, type TimerScheduler } from "./tcpConnection.js";
 import { EsphomeGateway, type GatewayLogger } from "./esphomeGateway.js";
+import type { BleProxy } from "./bleProxy.js";
 import {
 	bleBuildFrame,
 	bleParseFrame,
@@ -72,8 +73,8 @@ function vint(n: number): Buffer {
 
 /** Options for {@link BleConnection}. */
 export interface BleConnectionOptions {
-	/** The ESPHome gateway that tunnels this device's GATT traffic. */
-	gateway: EsphomeGateway;
+	/** The proxy that tunnels this device's GATT traffic (ESPHome proxy or ble-gateway adapter). */
+	gateway: BleProxy;
 	/** Numeric BLE address of the inverter. */
 	mac: number;
 	/** Serial-number bytes (last 12 chars of the BLE name) for the SN-CBC bootstrap. */
@@ -91,8 +92,9 @@ export interface BleConnectionOptions {
 }
 
 /**
- * BLE transport for a single HMS-800-2WB (or similar BLE-only inverter), tunneled through an
- * {@link EsphomeGateway}. Presents the same event/method surface as `DtuConnection`
+ * BLE transport for a single HMS-800-2WB (or similar BLE-only inverter), tunneled through a
+ * {@link BleProxy} (an {@link EsphomeGateway} or the ble-gateway adapter). Presents the same
+ * event/method surface as `DtuConnection`
  * (`connect`/`send`/`disconnect`/`connected` + events `connected`/`disconnected`/`message`/`error`)
  * so {@link DeviceContext} can drive it unchanged.
  *
@@ -105,7 +107,7 @@ export interface BleConnectionOptions {
 export class BleConnection extends EventEmitter {
 	public connected: boolean;
 
-	private readonly gateway: EsphomeGateway;
+	private readonly gateway: BleProxy;
 	private readonly mac: number;
 	private readonly sn: Buffer;
 	private readonly pin: string;
@@ -285,11 +287,14 @@ export class BleConnection extends EventEmitter {
 			await this.gateway.enableNotify(this.mac, this.notifyHandle);
 			// The proxy registers for notifications, but the device only starts sending once its CCCD
 			// (notify handle + 1) is set to 0x0100. Without this the inverter stays silent and the
-			// handshake never completes (verified on hardware).
-			try {
-				await this.gateway.writeDescriptor(this.mac, this.notifyHandle + 1, Buffer.from([0x01, 0x00]));
-			} catch (err) {
-				this.log.debug(`[ble ${this.macStr()}] CCCD write failed (continuing): ${errorMessage(err)}`);
+			// handshake never completes (verified on hardware). A proxy without descriptor access
+			// (the ble-gateway adapter) sets the CCCD in enableNotify() instead.
+			if (this.gateway.writeDescriptor) {
+				try {
+					await this.gateway.writeDescriptor(this.mac, this.notifyHandle + 1, Buffer.from([0x01, 0x00]));
+				} catch (err) {
+					this.log.debug(`[ble ${this.macStr()}] CCCD write failed (continuing): ${errorMessage(err)}`);
+				}
 			}
 
 			this.state = "boot";
@@ -322,7 +327,8 @@ export class BleConnection extends EventEmitter {
 			/* nothing to clear */
 		}
 		let lastErr: unknown = null;
-		for (let attempt = 1; attempt <= GATT_CONNECT_TRIES; attempt++) {
+		const tries = this.gateway.gattConnectTries ?? GATT_CONNECT_TRIES;
+		for (let attempt = 1; attempt <= tries; attempt++) {
 			if (this.destroyed || !this.gateway.connected) {
 				throw new Error("gateway gone before GATT connect");
 			}

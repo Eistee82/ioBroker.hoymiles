@@ -1,5 +1,7 @@
 import DeviceContext, { type HoymilesAdapter } from "./deviceContext.js";
 import { EsphomeGateway } from "./esphomeGateway.js";
+import type { BleAdvertisement, BleProxy } from "./bleProxy.js";
+import type { LocalBleGateway } from "./localBleGateway.js";
 import { discoverGateways, isHoymilesAdvertisement, bleNameToSn } from "./bleDiscovery.js";
 import type { ProtobufHandler } from "./protobufHandler.js";
 import type { BluetoothLEAdvertisementResponse } from "@2colors/esphome-native-api";
@@ -32,6 +34,10 @@ export interface BleGatewayManagerOptions {
 	powerLimitDeadband?: number;
 	/** Shortest gap between two power-limit flash writes, in seconds. */
 	powerLimitMinIntervalSec?: number;
+	/** Find ESPHome Bluetooth proxies (mDNS) and use them. Default true. */
+	enableEsphome?: boolean;
+	/** The Bluetooth controller of the ioBroker host, shared by the ble-gateway adapter. */
+	localGateway?: LocalBleGateway;
 }
 
 /** Collect advertisements from several gateways for this long before picking the best-RSSI one. */
@@ -78,12 +84,14 @@ interface DiscoveredDevice {
 }
 
 /**
- * Owns the ESPHome BLE gateways and the BLE inverter {@link DeviceContext}s.
+ * Owns the BLE gateways and the BLE inverter {@link DeviceContext}s.
  *
  * The user stores each activated inverter as **serial + MAC + PIN** (no gateway). When enabled, the
  * manager auto-discovers ESPHome gateways (mDNS), connects to all of them, and listens for BLE
- * advertisements. For every configured MAC it collects the RSSI reported by each gateway and
- * connects through the one with the **best reception**.
+ * advertisements. The host's own Bluetooth controller, shared by the ioBroker ble-gateway adapter
+ * ({@link LocalBleGateway}), can be added as one more gateway, alone or next to the proxies. For
+ * every configured MAC it collects the RSSI reported by each gateway and connects through the one
+ * with the **best reception**.
  *
  * Discovered gateways and devices are surfaced read-only (log + `info.bleDiscovered`); nothing is
  * written back into the config. A hard pairing failure deactivates that device and reports the
@@ -96,10 +104,12 @@ export class BleGatewayManager {
 	private readonly slowPollFactor: number;
 	private readonly powerLimitDeadband?: number;
 	private readonly powerLimitMinIntervalSec?: number;
+	private readonly enableEsphome: boolean;
+	private readonly localGateway: LocalBleGateway | undefined;
 
 	/** Activated devices keyed by normalized MAC. */
 	private readonly wanted: Map<string, BleDeviceConfig>;
-	private readonly gateways: Map<string, EsphomeGateway>;
+	private readonly gateways: Map<string, BleProxy>;
 	/** Live device contexts keyed by normalized MAC. */
 	private readonly contexts: Map<string, DeviceContext>;
 	private readonly rssi: Map<string, Map<string, RssiSample>>;
@@ -123,6 +133,8 @@ export class BleGatewayManager {
 		this.slowPollFactor = options.slowPollFactor;
 		this.powerLimitDeadband = options.powerLimitDeadband;
 		this.powerLimitMinIntervalSec = options.powerLimitMinIntervalSec;
+		this.enableEsphome = options.enableEsphome !== false;
+		this.localGateway = options.localGateway;
 		this.wanted = new Map(options.devices.map(d => [normMac(d.mac), d]));
 		this.gateways = new Map();
 		this.contexts = new Map();
@@ -140,7 +152,12 @@ export class BleGatewayManager {
 
 	/** Start gateway discovery and begin connecting configured devices as they are seen. */
 	start(): void {
-		void this.init();
+		if (this.localGateway) {
+			this.addLocalGateway(this.localGateway);
+		}
+		if (this.enableEsphome) {
+			void this.init();
+		}
 	}
 
 	/** Stop all BLE inverters, gateways and timers. Idempotent. */
@@ -189,7 +206,7 @@ export class BleGatewayManager {
 		return false;
 	}
 
-	/** Whether any ESPHome gateway is currently connected/authorized. */
+	/** Whether any gateway is currently usable (ESPHome proxy connected/authorized, ble-gateway subscribed). */
 	anyGatewayConnected(): boolean {
 		for (const gw of this.gateways.values()) {
 			if (gw.connected) {
@@ -236,7 +253,9 @@ export class BleGatewayManager {
 
 	private ensureGateway(host: string, port: number, name?: string): EsphomeGateway {
 		const key = `${host}:${port || ESPHOME_API_PORT}`;
-		let gateway = this.gateways.get(key);
+		// "host:port" keys only ever hold ESPHome proxies (the ble-gateway backend is "iobroker:<instance>").
+		const existing = this.gateways.get(key);
+		let gateway = existing instanceof EsphomeGateway ? existing : undefined;
 		if (!gateway) {
 			gateway = new EsphomeGateway(host, port || ESPHOME_API_PORT, this.adapter.log);
 			gateway.on("error", (e: Error) => this.adapter.log.debug(`[esphome ${host}] ${errorMessage(e)}`));
@@ -262,7 +281,31 @@ export class BleGatewayManager {
 		return gateway;
 	}
 
-	private onAdvertisement(adv: BluetoothLEAdvertisementResponse, gatewayKey: string, gatewayHost: string): void {
+	/**
+	 * Use the host's controller through the ble-gateway adapter: it reports advertisements and
+	 * connects devices like an ESPHome proxy, so it competes for each inverter on RSSI like one.
+	 *
+	 * @param gateway - the ble-gateway backend
+	 */
+	private addLocalGateway(gateway: LocalBleGateway): void {
+		const key = `iobroker:${gateway.host}`;
+		gateway.on("connected", () => {
+			this.adapter.log.info(`Bluetooth gateway ${gateway.host} connected`);
+			this.refreshConnectionState();
+		});
+		gateway.on("disconnected", () => {
+			this.adapter.log.warn(`Bluetooth gateway ${gateway.host} disconnected`);
+			this.refreshConnectionState();
+		});
+		gateway.on("advertisement", (adv: BleAdvertisement) => this.onAdvertisement(adv, key, gateway.host));
+		this.gateways.set(key, gateway);
+		this.discoveredGateways.set(gateway.host, { host: gateway.host, port: 0, name: "ble-gateway" });
+		this.adapter.log.info(`BLE: using the Bluetooth controller of this host through ${gateway.host}`);
+		this.publishSoon();
+		gateway.start([...this.wanted.values()].map(d => d.mac));
+	}
+
+	private onAdvertisement(adv: BleAdvertisement, gatewayKey: string, gatewayHost: string): void {
 		if (this.stopped) {
 			return;
 		}

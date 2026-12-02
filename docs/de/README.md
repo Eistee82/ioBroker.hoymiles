@@ -34,7 +34,7 @@ Dieser Adapter ist für **Hoymiles HMS Mikrowechselrichter mit integrierter WiFi
 
 ¹ Die **WB-Serie** (vermarktet als **„HiFlow Pro"**) hat keinen lokalen TCP-Port — der einzige lokale Kanal ist Bluetooth LE. Auslesen entweder **lokal über Bluetooth** (Spalte *Lokal (BLE)*) oder über die **Cloud**. Alle WB-Modelle nutzen dieselbe Plattform; getestet ist bisher nur die HMS-800-2WB.
 
-² **Lokal (BLE)** benötigt einen [ESPHome Bluetooth Proxy](https://esphome.io/projects/?type=bluetooth) (ein günstiger ESP32) im Netzwerk — der Adapter liest und steuert den Wechselrichter dann lokal über Bluetooth, ohne Cloud. Siehe [BLE-Gateway (ESPHome)](#ble-gateway-esphome). WiFi-(T-)Modelle brauchen das nicht; sie nutzen den lokalen TCP-Weg.
+² **Lokal (BLE)** benötigt einen [ESPHome Bluetooth Proxy](https://esphome.io/projects/?type=bluetooth) (ein günstiger ESP32) im Netzwerk oder Bluetooth im ioBroker-Host, geteilt über den Adapter [ble-gateway](https://github.com/ioBroker/ioBroker.ble-gateway) — der Adapter liest und steuert den Wechselrichter dann lokal über Bluetooth, ohne Cloud. Siehe [BLE-Gateway (ESPHome)](#ble-gateway-esphome) und [Bluetooth des ioBroker-Hosts](#bluetooth-des-iobroker-hosts-ble-gateway). WiFi-(T-)Modelle brauchen das nicht; sie nutzen den lokalen TCP-Weg.
 
 **Cloud-only-Betrieb:** Jeder unterstützte Wechselrichter im S-Miles-Konto funktioniert auch ganz ohne lokale Verbindung — der Adapter erkennt ihn automatisch und liefert über die Cloud Echtzeitleistung (Burst-Kanal), Energie-Aggregate, das Netzprofil sowie die Befehle Wechselrichter ein/aus + Neustart (`inverter.active` / `inverter.reboot`) und DTU-Neustart (`dtu.reboot`). Die übrigen Befehle (Leistungslimit, Sperren, Warnungen quittieren, …) erfordern die lokale TCP-Verbindung.
 
@@ -118,6 +118,21 @@ Manche Wechselrichter — die **WB-Serie** (z. B. HMS-800-2WB) — sind nur übe
 - Findet **Erkannte Wechselrichter übernehmen** nichts, ist kein Wechselrichter in Bluetooth-Reichweite einer Brücke.
 - Eine falsche PIN schaltet das Gerät wieder ab; der Grund steht im State `info.bleLastError`. PIN korrigieren und speichern, um es erneut zu versuchen. Jede falsche PIN kostet einen der 5 Versuche der DTU (geteilt mit der S-Miles-App); danach sperrt sich die DTU eine Zeit lang. Solange sie gesperrt ist, meldet der Adapter das einmal, sendet keine PIN und versucht es später erneut.
 - Schaltet der Wechselrichter abends ab, endet die Bluetooth-Verbindung — die States werden als veraltet markiert (`info.connected` = `false`). Am Morgen verbindet der Adapter von selbst wieder. Klappt Bluetooth einmal nicht, liefert bei aktivierter Cloud-Verbindung die Cloud die Werte, bis Bluetooth wieder steht.
+
+### Bluetooth des ioBroker-Hosts (ble-gateway)
+
+Hat der Rechner, auf dem ioBroker läuft, selbst Bluetooth (eingebaut oder als USB-Bluetooth-Stick) und steht er in Reichweite des Wechselrichters, braucht es keinen ESPHome-Proxy. Einen Bluetooth-Controller kann immer nur ein Programm belegen; deshalb übernimmt ihn der Adapter [ble-gateway](https://github.com/ioBroker/ioBroker.ble-gateway) und teilt ihn über ioBroker mit allen anderen Bluetooth-Adaptern — dieser Adapter nutzt ihn gemeinsam mit ihnen.
+
+**1. ble-gateway einrichten.** Den Adapter **ble-gateway** installieren, in seinen Einstellungen den Bluetooth-Controller wählen und ihn starten (Voraussetzungen wie BlueZ und die Rechte für den Bluetooth-Socket stehen in seiner Dokumentation).
+
+**2. Hier einschalten.** In den Adaptereinstellungen den Tab **Bluetooth (BLE)** öffnen, **Bluetooth des ioBroker-Hosts (Adapter ble-gateway)** einschalten, die **ble-gateway-Instanz** wählen (normalerweise `ble-gateway.0`) und speichern. Danach den Wechselrichter wie oben hinzufügen: **Erkannte Wechselrichter übernehmen**, **PIN** eintragen, **Aktiv** anhaken, speichern.
+
+**Gut zu wissen**
+
+- ESPHome-Proxys und das Bluetooth des Hosts lassen sich zusammen nutzen. Das ble-gateway zählt als ein weiteres Gateway: Jeder Wechselrichter wird über das verbunden, das ihn am besten empfängt.
+- Über ble-gateway bekommt der Adapter nur die Advertisements von Hoymiles-Wechselrichtern und der eingetragenen Adressen; `info.bleDiscovered` listet deshalb nur diese (ein ESPHome-Proxy zeigt auch alle anderen Bluetooth-Geräte in der Nähe). Das ble-gateway selbst steht dort mit Port `0`.
+- `info.bleConnected` ist `true`, solange ble-gateway läuft und das Abonnement des Adapters angenommen hat. Stoppt oder startet ble-gateway neu, enden die Verbindungen zu den Wechselrichtern und kommen von selbst wieder.
+- Jeder Frame geht als ein einziger Bluetooth-Schreibvorgang an den Wechselrichter. ble-gateway fordert beim Wechselrichter eine Paketgröße (MTU) von 256 Byte an, meldet aber nicht, was vereinbart wurde; die Frames des Adapters (höchstens etwa 160 Byte) passen. Ein Frame über 253 Byte wird mit einer Warnung im Log abgelehnt, statt unterwegs verloren zu gehen.
 
 ### Energiezähler anschließen (Shelly / ecotracker)
 

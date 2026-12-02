@@ -12,14 +12,15 @@ export interface GatewayInfo {
 	name?: string;
 }
 
-const HOYMILES_SERVICE_HINT = BLE_SERVICE_UUID.slice(4, 8); // "e0ff"
+/** The 16-bit part of the Hoymiles GATT service UUID ("e0ff") that marks an inverter's advertisement. */
+export const HOYMILES_SERVICE_HINT = BLE_SERVICE_UUID.slice(4, 8);
 
 /**
  * BLE-name prefixes the S-Miles app treats as compatible inverters (`BleSupportUtil.i()`, `J2` =
  * `startsWith`). The HMS-800-2WB advertises as `RMI-<serial>`. Verified against the decompiled app
  * (`temp_apk/balcony/.../com/balcony/helper/BleSupportUtil.java`) and live on the device.
  */
-const HOYMILES_NAME_PREFIXES = ["AUS", "MSA", "MSH", "MI", "RMI", "RMSA"];
+export const HOYMILES_NAME_PREFIXES: readonly string[] = ["AUS", "MSA", "MSH", "MI", "RMI", "RMSA"];
 
 /**
  * Extract the serial number from a Hoymiles BLE advertised name — the app's `BleSupportUtil.e()`:
