@@ -1,6 +1,6 @@
 import DtuConnection from "./dtuConnection.js";
 import BleConnection from "./bleConnection.js";
-import type { EsphomeGateway } from "./esphomeGateway.js";
+import type { BleProxy } from "./bleProxy.js";
 import CloudRelay from "./cloudRelay.js";
 import {
 	type ProtobufHandler,
@@ -121,10 +121,10 @@ interface DeviceContextOptions {
 	powerLimitDeadband?: number;
 	/** Shortest gap between two power-limit flash writes, in seconds. 0 disables the throttle. */
 	powerLimitMinIntervalSec?: number;
-	/** Local transport: "tcp" (default, DTU on port 10081) or "ble" (ESPHome BLE proxy). */
+	/** Local transport: "tcp" (default, DTU on port 10081) or "ble" (ESPHome proxy or ble-gateway adapter). */
 	transport?: "tcp" | "ble";
-	/** BLE-only: the ESPHome gateway that tunnels this inverter's GATT traffic. */
-	gateway?: EsphomeGateway;
+	/** BLE-only: the proxy that tunnels this inverter's GATT traffic. */
+	gateway?: BleProxy;
 	/** BLE-only: numeric BLE address of the inverter. */
 	bleMac?: number;
 	/** BLE-only: serial-number bytes for the SN-CBC bootstrap. */
@@ -220,7 +220,7 @@ class DeviceContext {
 	cloudRelay: CloudRelay | null;
 	/** Local transport kind (default "tcp"). */
 	readonly transport: "tcp" | "ble";
-	private readonly gateway: EsphomeGateway | null;
+	private readonly gateway: BleProxy | null;
 	private readonly bleMac: number;
 	private readonly bleAddressType?: number;
 	private readonly bleSn: Buffer;
@@ -446,7 +446,7 @@ class DeviceContext {
 
 	// --- Connection lifecycle ---
 
-	/** Start the local connection (TCP to the DTU, or BLE via the ESPHome gateway). */
+	/** Start the local connection (TCP to the DTU, or BLE via the Bluetooth proxy). */
 	connect(): void {
 		if (this.transport === "ble") {
 			if (!this.gateway || !this.bleMac) {
