@@ -37,7 +37,7 @@ Two connection modes (independently configurable):
 
 ## Features
 
-- Three connection paths: local TCP/Protobuf, local Bluetooth (BLE) via an ESPHome Bluetooth Proxy, and/or the S-Miles Cloud API
+- Three connection paths: local TCP/Protobuf, local Bluetooth (BLE) via an ESPHome Bluetooth Proxy or the ioBroker host's own Bluetooth (through the [ble-gateway](https://github.com/ioBroker/ioBroker.ble-gateway) adapter), and/or the S-Miles Cloud API
 - Local BLE for the WB series (e.g. HMS-800-2WB, no local TCP port): automatic gateway discovery (mDNS), automatic best-signal gateway selection, and a one-click "add discovered inverters" import
 - Persistent TCP connection with protobuf heartbeat (auto idle keepalive every 20s)
 - Configurable data interval (0 = fastest possible, ~1s per cycle)
@@ -91,6 +91,8 @@ For **WB-series** inverters (e.g. HMS-800-2WB) that can only be reached over Blu
 
 Open the **BLE** tab, turn on **Enable BLE gateway** and save. Then click **Add discovered inverters**, enter each inverter's **PIN**, tick **Active**, and save. See the step-by-step guide in the [documentation](docs/en/README.md#ble-gateway-esphome).
 
+No ESP32 needed if the ioBroker host itself has Bluetooth (built in or a USB stick) within range of the inverter: the [ble-gateway](https://github.com/ioBroker/ioBroker.ble-gateway) adapter owns the host's Bluetooth controller and shares it with other Bluetooth adapters. Turn on **Bluetooth of the ioBroker host (ble-gateway adapter)** on the same tab and pick its instance. Both ways can be combined; each inverter is connected through whichever receives it best. See [Bluetooth of the ioBroker host](docs/en/README.md#bluetooth-of-the-iobroker-host-ble-gateway).
+
 The settings are grouped into **Local / Cloud / BLE** tabs; any combination can be enabled at once.
 
 ## Supported Inverters
@@ -125,7 +127,7 @@ This adapter is designed for **Hoymiles HMS microinverters with an integrated Wi
 
 ¹ The **WB series** (sold as **"HiFlow Pro"**) has no local TCP port — its only local channel is Bluetooth LE. Reach it either **locally over Bluetooth** (see column *Local (BLE)*) or via the **cloud**. All WB models share the same platform; only the HMS-800-2WB has been tested so far.
 
-² **Local (BLE)** needs an [ESPHome Bluetooth Proxy](https://esphome.io/projects/?type=bluetooth) (a cheap ESP32) on your network; the adapter then reads and controls the inverter locally over Bluetooth, without the cloud. WiFi (T) models don't need this — they use the local TCP path. See the *BLE Gateway (ESPHome)* section in the [documentation](docs/en/README.md#ble-gateway-esphome).
+² **Local (BLE)** needs an [ESPHome Bluetooth Proxy](https://esphome.io/projects/?type=bluetooth) (a cheap ESP32) on your network, or Bluetooth in the ioBroker host shared through the [ble-gateway](https://github.com/ioBroker/ioBroker.ble-gateway) adapter; the adapter then reads and controls the inverter locally over Bluetooth, without the cloud. WiFi (T) models don't need this — they use the local TCP path. See the *BLE Gateway (ESPHome)* section in the [documentation](docs/en/README.md#ble-gateway-esphome).
 
 **Cloud-only operation:** any supported inverter in your S-Miles account also works without a local connection at all — the adapter discovers it automatically and provides realtime power (burst channel), energy aggregates, grid profile, and the inverter on/off + reboot and DTU reboot commands over the cloud. The remaining commands (power limit, lock, clean warnings, …) require the local TCP link.
 
@@ -147,6 +149,10 @@ Each DTU creates a device node using its serial number as ID (e.g. `hoymiles.0.4
 Cloud stations create aggregated device nodes (e.g. `hoymiles.0.station-12345.*`).
 
 ## Changelog
+### **WORK IN PROGRESS**
+
+- (@GermanBluefox) **Bluetooth of the ioBroker host for the WB series:** besides ESPHome proxies, the inverters can be reached through a Bluetooth controller in the ioBroker host (built in or a USB stick), shared with other Bluetooth adapters by the [ble-gateway](https://github.com/ioBroker/ioBroker.ble-gateway) adapter. New option and instance picker on the Bluetooth tab; both ways can be combined and each inverter uses the gateway that receives it best
+
 ### 0.5.1 (2026-11-12)
 
 - (@Eistee82) **Commands work again on DTUs with firmware V01.01.01** — they were sent unencrypted, so the DTU answered but did nothing

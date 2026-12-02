@@ -250,6 +250,8 @@
     "cloudUser": "",
     "cloudPassword": "",
     "enableBleGateway": false,
+    "enableBleGatewayAdapter": false,
+    "bleGatewayInstance": "ble-gateway.0",
     "bleDevices": []
   },
   "encryptedNative": [

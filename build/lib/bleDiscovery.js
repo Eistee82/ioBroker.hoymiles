@@ -1,8 +1,8 @@
 import { Discovery } from "@2colors/esphome-native-api";
 import { ESPHOME_API_PORT, BLE_SERVICE_UUID } from "./constants.js";
 import { NATIVE_DELAY } from "./tcpConnection.js";
-const HOYMILES_SERVICE_HINT = BLE_SERVICE_UUID.slice(4, 8);
-const HOYMILES_NAME_PREFIXES = ["AUS", "MSA", "MSH", "MI", "RMI", "RMSA"];
+export const HOYMILES_SERVICE_HINT = BLE_SERVICE_UUID.slice(4, 8);
+export const HOYMILES_NAME_PREFIXES = ["AUS", "MSA", "MSH", "MI", "RMI", "RMSA"];
 export function bleNameToSn(name) {
     const n = (name ?? "").trim();
     return (n.length <= 12 ? n : n.slice(-12)).toUpperCase();
