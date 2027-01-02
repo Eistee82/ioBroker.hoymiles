@@ -327,6 +327,47 @@
                     "xl": 12,
                     "help": "enableBleGatewayHelp"
                 },
+                "_bleAdapterInfo": {
+                    "type": "staticText",
+                    "text": "bleGatewayAdapterInfo",
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12,
+                    "style": {
+                        "fontSize": 12,
+                        "opacity": 0.7,
+                        "marginTop": 8,
+                        "marginBottom": 8
+                    }
+                },
+                "enableBleGatewayAdapter": {
+                    "type": "checkbox",
+                    "label": "enableBleGatewayAdapter",
+                    "default": false,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12,
+                    "help": "enableBleGatewayAdapterHelp"
+                },
+                "bleGatewayInstance": {
+                    "type": "instance",
+                    "adapter": "ble-gateway",
+                    "default": "ble-gateway.0",
+                    "label": "bleGatewayInstance",
+                    "help": "bleGatewayInstanceHelp",
+                    "disabled": "!data.enableBleGatewayAdapter",
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 8,
+                    "md": 6,
+                    "lg": 5,
+                    "xl": 4
+                },
                 "_bleImport": {
                     "type": "sendTo",
                     "command": "importBleDevices",
@@ -337,7 +378,7 @@
                     "color": "primary",
                     "useNative": true,
                     "showProcess": true,
-                    "disabled": "!data.enableBleGateway",
+                    "disabled": "!data.enableBleGateway && !data.enableBleGatewayAdapter",
                     "help": "bleImportHelp",
                     "xs": 12,
                     "sm": 8,
@@ -348,7 +389,7 @@
                 "bleDevices": {
                     "type": "table",
                     "noDelete": false,
-                    "disabled": "!data.enableBleGateway",
+                    "disabled": "!data.enableBleGateway && !data.enableBleGatewayAdapter",
                     "xs": 12,
                     "sm": 12,
                     "md": 12,
@@ -402,7 +443,7 @@
                     "md": 12,
                     "lg": 12,
                     "xl": 12,
-                    "hidden": "!data.enableBleGateway",
+                    "hidden": "!data.enableBleGateway && !data.enableBleGatewayAdapter",
                     "style": {
                         "fontSize": 12,
                         "opacity": 0.7,

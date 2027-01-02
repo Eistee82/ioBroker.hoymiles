@@ -16,6 +16,7 @@ import {
 import { anonymize, errorMessage, mapLimit } from "./lib/utils.js";
 import { HoymilesDeviceManagement } from "./lib/deviceManagement.js";
 import BleGatewayManager, { type BleDeviceConfig } from "./lib/bleGatewayManager.js";
+import LocalBleGateway from "./lib/localBleGateway.js";
 
 interface DeviceConfig {
 	host: string;
@@ -46,6 +47,10 @@ interface HoymilesConfig {
 	devices?: DeviceConfig[];
 	host?: string; // Legacy v0.2.0 flat format
 	enableBleGateway?: boolean;
+	/** Use the host's Bluetooth controller through the ioBroker ble-gateway adapter. */
+	enableBleGatewayAdapter?: boolean;
+	/** ble-gateway instance, e.g. "ble-gateway.0". */
+	bleGatewayInstance?: string;
 	bleDevices?: BleDeviceConfigRaw[];
 }
 
@@ -54,6 +59,8 @@ class Hoymiles extends utils.Adapter {
 	private localContexts: DeviceContext[];
 	private cloudManager: CloudManager | null;
 	private bleGatewayManager: BleGatewayManager | null;
+	/** The host's Bluetooth controller via the ble-gateway adapter (its client gets message/stateChange/unload). */
+	private localBleGateway: LocalBleGateway | null;
 
 	/** Shared protobuf handler (loaded once, used by all DeviceContexts). */
 	private sharedProtobuf: ProtobufHandler | null;
@@ -81,6 +88,7 @@ class Hoymiles extends utils.Adapter {
 		this.localContexts = [];
 		this.cloudManager = null;
 		this.bleGatewayManager = null;
+		this.localBleGateway = null;
 		this.sharedProtobuf = null;
 
 		// Device Manager backend. Constructed here (not in onReady) because dm-utils binds its
@@ -95,9 +103,10 @@ class Hoymiles extends utils.Adapter {
 		const cfg = this.config as HoymilesConfig;
 		const enableLocal = cfg.enableLocal !== false; // default-on (primary use case)
 		const enableCloud = cfg.enableCloud === true; // opt-in
-		const enableBleGateway = cfg.enableBleGateway === true; // opt-in (BLE-only inverters)
+		const enableBleGateway = cfg.enableBleGateway === true; // opt-in (BLE-only inverters, ESPHome proxy)
+		const enableBleGatewayAdapter = cfg.enableBleGatewayAdapter === true; // opt-in (host controller via ble-gateway)
 
-		if (!enableLocal && !enableCloud && !enableBleGateway) {
+		if (!enableLocal && !enableCloud && !enableBleGateway && !enableBleGatewayAdapter) {
 			this.log.error(
 				"No connection method is enabled. Please enable local, cloud, or the BLE gateway in the adapter settings.",
 			);
@@ -168,8 +177,9 @@ class Hoymiles extends utils.Adapter {
 			}
 		}
 
-		// --- BLE gateway (ESPHome Bluetooth proxy) for BLE-only inverters (e.g. HMS-800-2WB) ---
-		if (enableBleGateway) {
+		// --- BLE gateways (ESPHome Bluetooth proxies and/or the host's controller via the ble-gateway
+		// adapter) for BLE-only inverters (e.g. HMS-800-2WB) ---
+		if (enableBleGateway || enableBleGatewayAdapter) {
 			// Only activated rows with a MAC and PIN are connected.
 			const bleDevices: BleDeviceConfig[] = (cfg.bleDevices || [])
 				.map(d => ({
@@ -181,6 +191,13 @@ class Hoymiles extends utils.Adapter {
 				.filter(d => d.enabled && d.mac && d.pin)
 				.map(({ sn, mac, pin }) => ({ sn, mac, pin }));
 			await this.setStateAsync("info.bleLastError", "", true);
+			if (enableBleGatewayAdapter) {
+				this.localBleGateway = new LocalBleGateway({
+					adapter: this,
+					instance: cfg.bleGatewayInstance,
+					waiter: this,
+				});
+			}
 			this.bleGatewayManager = new BleGatewayManager({
 				adapter: this,
 				protobuf: this.sharedProtobuf,
@@ -189,6 +206,8 @@ class Hoymiles extends utils.Adapter {
 				slowPollFactor,
 				powerLimitDeadband,
 				powerLimitMinIntervalSec,
+				enableEsphome: enableBleGateway,
+				localGateway: this.localBleGateway ?? undefined,
 			});
 			try {
 				this.bleGatewayManager.start();
@@ -288,7 +307,7 @@ class Hoymiles extends utils.Adapter {
 		const cloudOk = this.cloudManager?.hasToken;
 		// A paired BLE inverter counts as a data connection; a bare gateway link does not.
 		const anyBleInverter = this.bleGatewayManager?.anyConnected() ?? false;
-		// info.bleConnected tracks the ESPHome gateway link itself (not inverter pairing).
+		// info.bleConnected tracks the gateway link itself (ESPHome proxy or ble-gateway), not inverter pairing.
 		const anyBleGateway = this.bleGatewayManager?.anyGatewayConnected() ?? false;
 
 		if (anyBleGateway !== this.lastBleConnected) {
@@ -396,7 +415,9 @@ class Hoymiles extends utils.Adapter {
 	// --- State change routing ---
 
 	private async onStateChange(id: string, state: ioBroker.State | null | undefined): Promise<void> {
-		if (!state || state.ack) {
+		// The ble-gateway client watches the gateway's `alive` state — a foreign, acknowledged state.
+		this.localBleGateway?.client.handleStateChange(id, state);
+		if (!state || state.ack || !id.startsWith(`${this.namespace}.`)) {
 			return;
 		}
 
@@ -449,6 +470,10 @@ class Hoymiles extends utils.Adapter {
 	 * @param obj - The message object from admin
 	 */
 	private onMessage(obj: ioBroker.Message): void {
+		// Advertisements and GATT events pushed by the ble-gateway adapter (blePacket, gattNotify, ...).
+		if (this.localBleGateway?.client.handleMessage(obj)) {
+			return;
+		}
 		// Device Manager messages (`dm:*`) are handled by the dm-utils base class, which binds
 		// its own message listener. Let them pass through untouched instead of replying "unknown".
 		if (typeof obj?.command === "string" && obj.command.startsWith("dm:")) {
@@ -793,6 +818,16 @@ class Hoymiles extends utils.Adapter {
 				}
 			} catch (err) {
 				this.log.warn(`BleGatewayManager stop error: ${errorMessage(err)}`);
+			}
+			// Drops our subscriptions at the ble-gateway; it closes our GATT connections with them.
+			if (this.localBleGateway) {
+				const client = this.localBleGateway.client;
+				this.localBleGateway = null;
+				try {
+					await client.destroy();
+				} catch (err) {
+					this.log.warn(`ble-gateway client destroy error: ${errorMessage(err)}`);
+				}
 			}
 			// Idempotent safety net: disconnect() is a no-op for contexts already torn down above
 			// (local via localContexts, cloud-only via CloudManager.stop()).

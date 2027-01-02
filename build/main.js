@@ -10,11 +10,13 @@ import { DISCOVERY_CONCURRENCY, DISCOVERY_TIMEOUT_MS, PROBE_TIMEOUT_MS, POWER_LI
 import { anonymize, errorMessage, mapLimit } from "./lib/utils.js";
 import { HoymilesDeviceManagement } from "./lib/deviceManagement.js";
 import BleGatewayManager from "./lib/bleGatewayManager.js";
+import LocalBleGateway from "./lib/localBleGateway.js";
 class Hoymiles extends utils.Adapter {
     devices;
     localContexts;
     cloudManager;
     bleGatewayManager;
+    localBleGateway;
     sharedProtobuf;
     lastConnectionState;
     lastBleConnected;
@@ -29,6 +31,7 @@ class Hoymiles extends utils.Adapter {
         this.localContexts = [];
         this.cloudManager = null;
         this.bleGatewayManager = null;
+        this.localBleGateway = null;
         this.sharedProtobuf = null;
         this.deviceManagement = new HoymilesDeviceManagement(this);
     }
@@ -37,7 +40,8 @@ class Hoymiles extends utils.Adapter {
         const enableLocal = cfg.enableLocal !== false;
         const enableCloud = cfg.enableCloud === true;
         const enableBleGateway = cfg.enableBleGateway === true;
-        if (!enableLocal && !enableCloud && !enableBleGateway) {
+        const enableBleGatewayAdapter = cfg.enableBleGatewayAdapter === true;
+        if (!enableLocal && !enableCloud && !enableBleGateway && !enableBleGatewayAdapter) {
             this.log.error("No connection method is enabled. Please enable local, cloud, or the BLE gateway in the adapter settings.");
             return;
         }
@@ -90,7 +94,7 @@ class Hoymiles extends utils.Adapter {
                 }
             }
         }
-        if (enableBleGateway) {
+        if (enableBleGateway || enableBleGatewayAdapter) {
             const bleDevices = (cfg.bleDevices || [])
                 .map(d => ({
                 sn: (d.sn || "").toUpperCase().replace(/[^0-9A-Z]/g, ""),
@@ -101,6 +105,13 @@ class Hoymiles extends utils.Adapter {
                 .filter(d => d.enabled && d.mac && d.pin)
                 .map(({ sn, mac, pin }) => ({ sn, mac, pin }));
             await this.setStateAsync("info.bleLastError", "", true);
+            if (enableBleGatewayAdapter) {
+                this.localBleGateway = new LocalBleGateway({
+                    adapter: this,
+                    instance: cfg.bleGatewayInstance,
+                    waiter: this,
+                });
+            }
             this.bleGatewayManager = new BleGatewayManager({
                 adapter: this,
                 protobuf: this.sharedProtobuf,
@@ -109,6 +120,8 @@ class Hoymiles extends utils.Adapter {
                 slowPollFactor,
                 powerLimitDeadband,
                 powerLimitMinIntervalSec,
+                enableEsphome: enableBleGateway,
+                localGateway: this.localBleGateway ?? undefined,
             });
             try {
                 this.bleGatewayManager.start();
@@ -239,7 +252,8 @@ class Hoymiles extends utils.Adapter {
         await this.cloudManager.readDryContactSettings(stationId);
     }
     async onStateChange(id, state) {
-        if (!state || state.ack) {
+        this.localBleGateway?.client.handleStateChange(id, state);
+        if (!state || state.ack || !id.startsWith(`${this.namespace}.`)) {
             return;
         }
         const parts = id.split(".");
@@ -264,6 +278,9 @@ class Hoymiles extends utils.Adapter {
         return this.language === "de" ? de : en;
     }
     onMessage(obj) {
+        if (this.localBleGateway?.client.handleMessage(obj)) {
+            return;
+        }
         if (typeof obj?.command === "string" && obj.command.startsWith("dm:")) {
             return;
         }
@@ -538,6 +555,16 @@ class Hoymiles extends utils.Adapter {
             }
             catch (err) {
                 this.log.warn(`BleGatewayManager stop error: ${errorMessage(err)}`);
+            }
+            if (this.localBleGateway) {
+                const client = this.localBleGateway.client;
+                this.localBleGateway = null;
+                try {
+                    await client.destroy();
+                }
+                catch (err) {
+                    this.log.warn(`ble-gateway client destroy error: ${errorMessage(err)}`);
+                }
             }
             for (const ctx of this.devices.values()) {
                 try {

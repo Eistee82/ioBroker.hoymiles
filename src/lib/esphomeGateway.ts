@@ -10,6 +10,7 @@ import type {
 } from "@2colors/esphome-native-api";
 import { ESPHOME_API_PORT } from "./constants.js";
 import { errorMessage } from "./utils.js";
+import type { BleProxy } from "./bleProxy.js";
 
 /** Minimal logger surface (satisfied by the ioBroker adapter's `log`). */
 export interface GatewayLogger {
@@ -33,7 +34,7 @@ const DEVICE_CONNECTION_EVENT = "message.BluetoothDeviceConnectionResponse";
  *
  * Emits: `connected`, `disconnected`, `error` (Error), `advertisement` (advertisement object).
  */
-export class EsphomeGateway extends EventEmitter {
+export class EsphomeGateway extends EventEmitter implements BleProxy {
 	readonly host: string;
 	readonly port: number;
 

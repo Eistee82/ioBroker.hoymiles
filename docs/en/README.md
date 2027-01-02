@@ -34,7 +34,7 @@ This adapter is designed for **Hoymiles HMS microinverters with an integrated Wi
 
 ¹ The **WB series** (sold as **"HiFlow Pro"**) has no local TCP port — its only local channel is Bluetooth LE. Reach it either **locally over Bluetooth** (column *Local (BLE)*) or via the **cloud**. All WB models share the same platform; only the HMS-800-2WB has been tested so far.
 
-² **Local (BLE)** needs an [ESPHome Bluetooth Proxy](https://esphome.io/projects/?type=bluetooth) (a cheap ESP32) on your network — the adapter then reads and controls the inverter locally over Bluetooth, without the cloud. See [BLE Gateway (ESPHome)](#ble-gateway-esphome). WiFi (T) models don't need this; they use the local TCP path.
+² **Local (BLE)** needs an [ESPHome Bluetooth Proxy](https://esphome.io/projects/?type=bluetooth) (a cheap ESP32) on your network, or Bluetooth in the ioBroker host shared through the [ble-gateway](https://github.com/ioBroker/ioBroker.ble-gateway) adapter — the adapter then reads and controls the inverter locally over Bluetooth, without the cloud. See [BLE Gateway (ESPHome)](#ble-gateway-esphome) and [Bluetooth of the ioBroker host](#bluetooth-of-the-iobroker-host-ble-gateway). WiFi (T) models don't need this; they use the local TCP path.
 
 **Cloud-only operation:** any supported inverter in your S-Miles account also works without a local connection at all — the adapter discovers it automatically and provides realtime power (burst channel), energy aggregates, grid profile, and the inverter on/off + reboot (`inverter.active` / `inverter.reboot`) plus DTU reboot (`dtu.reboot`) commands over the cloud. The remaining commands (power limit, lock, clean warnings, …) require the local TCP link.
 
@@ -118,6 +118,21 @@ Some inverters — the **WB series** (e.g. HMS-800-2WB) — can only be reached 
 - If **Add discovered inverters** finds nothing, no inverter is within Bluetooth range of a bridge.
 - A wrong PIN switches the device off again; the reason is shown in the state `info.bleLastError`. Correct the PIN and save to try again. Every wrong PIN costs one of the DTU's 5 attempts (shared with the S-Miles app); after that the DTU locks itself for a while. While it is locked the adapter logs it once, sends no PIN and simply tries again later.
 - When the inverter shuts down for the night the Bluetooth link ends and the states are flagged as stale (`info.connected` = `false`). The adapter reconnects on its own in the morning. If Bluetooth does not come back, the cloud supplies the values until it does — provided the cloud connection is enabled.
+
+### Bluetooth of the ioBroker host (ble-gateway)
+
+If the computer that runs ioBroker has Bluetooth itself (built in, or a USB Bluetooth stick) and is within range of the inverter, no ESPHome proxy is needed. Only one program can own a Bluetooth controller, so the [ble-gateway](https://github.com/ioBroker/ioBroker.ble-gateway) adapter takes it and shares it with every other Bluetooth adapter over ioBroker; this adapter uses it side by side with them.
+
+**1. Set up ble-gateway.** Install the **ble-gateway** adapter, choose the Bluetooth controller in its settings and start it (requirements such as BlueZ and the rights for the Bluetooth socket are in its documentation).
+
+**2. Turn it on here.** In the adapter settings open the **Bluetooth (BLE)** tab, turn on **Bluetooth of the ioBroker host (ble-gateway adapter)**, pick the **ble-gateway instance** (normally `ble-gateway.0`) and save. Then add your inverter as described above: **Add discovered inverters**, enter the **PIN**, tick **Active**, save.
+
+**Good to know**
+
+- ESPHome proxies and the host's Bluetooth can be used together. The ble-gateway counts as one more gateway: each inverter is connected through whichever receives it best.
+- Through ble-gateway the adapter receives only the advertisements of Hoymiles inverters and of the configured addresses, so `info.bleDiscovered` lists only those (an ESPHome proxy also shows every other Bluetooth device nearby). The ble-gateway itself appears there with port `0`.
+- `info.bleConnected` is `true` while ble-gateway runs and has accepted the adapter's subscription. When ble-gateway stops or restarts, the inverter connections end and come back by themselves.
+- Every frame goes to the inverter as one Bluetooth write. ble-gateway asks the inverter for a packet size (MTU) of 256 bytes but does not report what was agreed; the adapter's frames (at most about 160 bytes) fit. A frame over 253 bytes is refused with a warning in the log instead of being lost on the way.
 
 ### Connecting an energy meter (Shelly / ecotracker)
 

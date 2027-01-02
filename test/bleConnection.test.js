@@ -364,6 +364,53 @@ describe("BleConnection", function () {
 		conn.disconnect();
 	});
 
+	it("makes only as many GATT connect attempts per round as the proxy asks for", async function () {
+		const gateway = new FakeGateway();
+		gateway.gattConnectTries = 1; // the ble-gateway backend retries the worthwhile errors itself
+		gateway.connectDevice = async function () {
+			this.connectAttempts++;
+			throw new Error("aa:bb:cc:dd:ee:ff not seen within 15000 ms");
+		};
+		// Short waits (between attempts) fire at once, the reconnect (>= 5 s) never: exactly one round.
+		const delays = [];
+		const timers = {
+			setInterval: () => 1,
+			clearInterval: () => {},
+			setTimeout: (cb, ms) => {
+				delays.push(ms);
+				return ms < 5000 ? setTimeout(cb, 1) : setTimeout(() => {}, 0);
+			},
+			clearTimeout: h => clearTimeout(h),
+		};
+		const conn = new BleConnection({ gateway, mac: MAC, sn: SN, pin: PIN, timers, log: silentLog });
+		conn.on("error", () => {});
+
+		conn.connect();
+		await sleep(50);
+
+		assert.strictEqual(gateway.connectAttempts, 1);
+		assert.strictEqual(delays.filter(ms => ms >= 5000).length, 1, "the round ended in a scheduled reconnect");
+		conn.disconnect();
+	});
+
+	it("skips the CCCD write on a proxy without descriptor access and still runs the handshake", async function () {
+		const gateway = new FakeGateway();
+		gateway.writeDescriptor = undefined; // the ble-gateway sets the CCCD in enableNotify()
+		const { timers, ctl } = makeTimers();
+		const conn = new BleConnection({ gateway, mac: MAC, sn: SN, pin: PIN, timers, log: silentLog });
+
+		conn.connect();
+		await sleep(50);
+		gateway.push(bootstrapFrame(1));
+		await ctl.fireTick(); // boot -> commcmd
+		await ctl.fireTick(); // CommCmd Y + status poll
+		gateway.push(statusFrame(1, 2)); // paired
+
+		assert.strictEqual(gateway.descriptorWrites.length, 0);
+		assert.strictEqual(conn.connected, true);
+		conn.disconnect();
+	});
+
 	it("does not forward frames before pairing completes", async function () {
 		const gateway = new FakeGateway();
 		const { timers, ctl } = makeTimers();

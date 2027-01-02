@@ -19,6 +19,8 @@ export class BleGatewayManager {
     slowPollFactor;
     powerLimitDeadband;
     powerLimitMinIntervalSec;
+    enableEsphome;
+    localGateway;
     wanted;
     gateways;
     contexts;
@@ -39,6 +41,8 @@ export class BleGatewayManager {
         this.slowPollFactor = options.slowPollFactor;
         this.powerLimitDeadband = options.powerLimitDeadband;
         this.powerLimitMinIntervalSec = options.powerLimitMinIntervalSec;
+        this.enableEsphome = options.enableEsphome !== false;
+        this.localGateway = options.localGateway;
         this.wanted = new Map(options.devices.map(d => [normMac(d.mac), d]));
         this.gateways = new Map();
         this.contexts = new Map();
@@ -54,7 +58,12 @@ export class BleGatewayManager {
         this.warnedNoGateway = false;
     }
     start() {
-        void this.init();
+        if (this.localGateway) {
+            this.addLocalGateway(this.localGateway);
+        }
+        if (this.enableEsphome) {
+            void this.init();
+        }
     }
     stop() {
         this.stopped = true;
@@ -134,7 +143,8 @@ export class BleGatewayManager {
     }
     ensureGateway(host, port, name) {
         const key = `${host}:${port || ESPHOME_API_PORT}`;
-        let gateway = this.gateways.get(key);
+        const existing = this.gateways.get(key);
+        let gateway = existing instanceof EsphomeGateway ? existing : undefined;
         if (!gateway) {
             gateway = new EsphomeGateway(host, port || ESPHOME_API_PORT, this.adapter.log);
             gateway.on("error", (e) => this.adapter.log.debug(`[esphome ${host}] ${errorMessage(e)}`));
@@ -156,6 +166,23 @@ export class BleGatewayManager {
             this.publishSoon();
         }
         return gateway;
+    }
+    addLocalGateway(gateway) {
+        const key = `iobroker:${gateway.host}`;
+        gateway.on("connected", () => {
+            this.adapter.log.info(`Bluetooth gateway ${gateway.host} connected`);
+            this.refreshConnectionState();
+        });
+        gateway.on("disconnected", () => {
+            this.adapter.log.warn(`Bluetooth gateway ${gateway.host} disconnected`);
+            this.refreshConnectionState();
+        });
+        gateway.on("advertisement", (adv) => this.onAdvertisement(adv, key, gateway.host));
+        this.gateways.set(key, gateway);
+        this.discoveredGateways.set(gateway.host, { host: gateway.host, port: 0, name: "ble-gateway" });
+        this.adapter.log.info(`BLE: using the Bluetooth controller of this host through ${gateway.host}`);
+        this.publishSoon();
+        gateway.start([...this.wanted.values()].map(d => d.mac));
     }
     onAdvertisement(adv, gatewayKey, gatewayHost) {
         if (this.stopped) {

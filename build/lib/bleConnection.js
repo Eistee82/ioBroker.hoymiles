@@ -180,11 +180,13 @@ export class BleConnection extends EventEmitter {
             }
             this.unsubNotify = this.gateway.onNotifyData(this.mac, this.notifyHandle, chunk => this.onNotify(chunk));
             await this.gateway.enableNotify(this.mac, this.notifyHandle);
-            try {
-                await this.gateway.writeDescriptor(this.mac, this.notifyHandle + 1, Buffer.from([0x01, 0x00]));
-            }
-            catch (err) {
-                this.log.debug(`[ble ${this.macStr()}] CCCD write failed (continuing): ${errorMessage(err)}`);
+            if (this.gateway.writeDescriptor) {
+                try {
+                    await this.gateway.writeDescriptor(this.mac, this.notifyHandle + 1, Buffer.from([0x01, 0x00]));
+                }
+                catch (err) {
+                    this.log.debug(`[ble ${this.macStr()}] CCCD write failed (continuing): ${errorMessage(err)}`);
+                }
             }
             this.state = "boot";
             this.encRand = null;
@@ -209,7 +211,8 @@ export class BleConnection extends EventEmitter {
         catch {
         }
         let lastErr = null;
-        for (let attempt = 1; attempt <= GATT_CONNECT_TRIES; attempt++) {
+        const tries = this.gateway.gattConnectTries ?? GATT_CONNECT_TRIES;
+        for (let attempt = 1; attempt <= tries; attempt++) {
             if (this.destroyed || !this.gateway.connected) {
                 throw new Error("gateway gone before GATT connect");
             }
